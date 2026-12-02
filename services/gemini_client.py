@@ -19,7 +19,7 @@ from config.settings import PREFERRED_GEMINI_MODELS
 from core.bandarmology import format_broker_list_for_ai
 from prompts.stock_analysis import build_stock_analysis_prompt
 from prompts.broksum_vision import BROKSUM_VISION_PROMPT
-from prompts.mode_evaluation import build_mode_evaluation_prompt
+from prompts.mode_evaluation import evaluate_mode
 from prompts.riwayat_analysis import build_riwayat_header, RIWAYAT_ANALYSIS_SUFFIX
 from services.sheets_client import load_broksum_history
 
@@ -28,9 +28,8 @@ from services.sheets_client import load_broksum_history
 try:
     from services.sheets_client import load_foreign_flow_history
 except ImportError:
-    # Fallback dummy function sementara kalau belum dibuat
-    def load_foreign_flow_history(ticker): return []
-
+    def load_foreign_flow_history(ticker, days=30):
+        return None
 
 # ═══════════════════════════════════════════════════════════════
 # PIL / IMAGE SUPPORT
@@ -432,197 +431,286 @@ def bersihkan_teks_ai(teks: str) -> str:
     teks = re.sub(r"\*", "", teks)
     return teks.replace("\n", "<br>")
 
+def _ringkas_riwayat(riwayat: list, ticker: str) -> str:
+    """Ringkas riwayat jadi statistik agregat — hemat token, AI tetap dapat pola.
+    Handles field 'Outcome' maupun 'Actual_Outcome' (fallback)."""
+    if not riwayat:
+        return "Belum ada riwayat."
 
+    tick = (ticker or "").upper().strip()
+    filtered = [r for r in riwayat if not tick or str(r.get("Saham", "")).upper().strip() == tick]
+    if not filtered:
+        return f"Belum ada riwayat untuk {tick or 'saham ini'}."
+
+    recent = filtered[:30]
+
+    def _outcome(r) -> str:
+        return str(r.get("Actual_Outcome") or r.get("Outcome") or "").upper().strip()
+
+    def _is_win(r):
+        return _outcome(r) in ("TP", "PROFIT", "WIN", "HIT_TP")
+
+    def _is_loss(r):
+        return _outcome(r) in ("SL", "LOSS", "HIT_SL")
+
+    def _rrr(r):
+        try:
+            return float(r.get("RRR", 0) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    resolved = [r for r in recent if _is_win(r) or _is_loss(r)]
+    n_res = len(resolved)
+    wins = sum(1 for r in resolved if _is_win(r))
+
+    lines = [
+        f"Track record {tick or 'saham ini'} "
+        f"({n_res} resolved dari {len(recent)} riwayat total):"
+    ]
+
+    if n_res == 0:
+        lines.append("- Belum ada outcome resolved — perlakukan dengan ketidakpastian tinggi.")
+        return "\n".join(lines)
+
+    wr = wins / n_res * 100
+    avg_rrr = sum(_rrr(r) for r in resolved) / n_res
+    lines.append(f"- Win rate: {wr:.1f}% ({wins}W/{n_res - wins}L), Avg RRR: {avg_rrr:.2f}")
+
+    # Breakdown per Mode (fallback Gaya)
+    by_mode: dict[str, list] = {}
+    for r in resolved:
+        m = str(r.get("Mode") or r.get("Gaya") or "?")
+        by_mode.setdefault(m, []).append(r)
+    if len(by_mode) > 1:
+        parts = [
+            f"{m}: {len(items)}t WR {sum(1 for x in items if _is_win(x)) / len(items) * 100:.0f}%"
+            for m, items in sorted(by_mode.items(), key=lambda kv: -len(kv[1]))
+        ]
+        lines.append(f"- Per mode: {' | '.join(parts)}")
+
+    # Breakdown per rezim
+    by_rezim: dict[str, list] = {}
+    for r in resolved:
+        rz = str(r.get("Rezim") or "?")
+        by_rezim.setdefault(rz, []).append(r)
+    if len(by_rezim) > 1:
+        parts = [
+            f"{rz}: {len(items)}t WR {sum(1 for x in items if _is_win(x)) / len(items) * 100:.0f}%"
+            for rz, items in sorted(by_rezim.items(), key=lambda kv: -len(kv[1]))
+        ]
+        lines.append(f"- Per rezim: {' | '.join(parts)}")
+
+    lines.append("- 3 trade terakhir:")
+    for r in recent[:3]:
+        o = _outcome(r) or "pending"
+        miss = " (entry miss)" if str(r.get("Entry_Miss", "")).lower() in ("yes", "y", "true") else ""
+        lines.append(
+            f"  • {r.get('Waktu', '?')} {r.get('Sinyal', '?')} RRR {r.get('RRR', '?')} → {o}{miss}"
+        )
+
+    return "\n".join(lines)
+def _ringkas_broksum_tren(history: list) -> str:
+    """Ringkas broksum — detail top-3 broker hanya untuk snapshot TERBARU.
+    Snapshot lama cukup summary untuk deteksi perubahan tren."""
+    if not history:
+        return ""
+
+    history_sorted = sorted(history, key=lambda r: str(r.get("upload_date", "")), reverse=True)
+    newest = history_sorted[0]
+
+    buyers_raw = newest.get("top_buyers", "[]")
+    sellers_raw = newest.get("top_sellers", "[]")
+    buyers_list = json.loads(buyers_raw) if isinstance(buyers_raw, str) else (buyers_raw or [])
+    sellers_list = json.loads(sellers_raw) if isinstance(sellers_raw, str) else (sellers_raw or [])
+
+    buyers_text, buyers_sum = format_broker_list_for_ai(buyers_list[:3])
+    sellers_text, sellers_sum = format_broker_list_for_ai(sellers_list[:3])
+
+    lines = [
+        f"**Bandarmology ({len(history_sorted)} snapshot, terbaru {newest.get('upload_date', '?')})**",
+        f"Status: {newest.get('bandarmology_status', '?')}",
+        f"Pembeli top-3 ({buyers_sum}):\n{buyers_text}",
+        f"Penjual top-3 ({sellers_sum}):\n{sellers_text}",
+        f"Summary: {str(newest.get('summary_narrative', ''))[:100]}",
+    ]
+
+    if len(history_sorted) > 1:
+        oldest = history_sorted[-1]
+        old_sum = str(oldest.get("summary_narrative", ""))[:100]
+        lines.append(f"Snapshot lama ({oldest.get('upload_date', '?')}): {oldest.get('bandarmology_status', '?')}")
+        if old_sum and old_sum != str(newest.get("summary_narrative", ""))[:100]:
+            lines.append(f"  Summary: {old_sum}")
+        lines.append("⚠️ Bandingkan 2 snapshot di atas untuk deteksi tren akumulasi/distribusi Bandar 🐋 vs Retail 🧑.")
+
+    return "\n".join(lines)
+
+
+def _ringkas_foreign_flow(f_df) -> str:
+    """Agregasi foreign flow 5 hari — bukan dump baris demi baris."""
+    if f_df is None or f_df.empty:
+        return ""
+
+    tail = f_df.tail(5)
+    nets = [float(row.get("net_foreign", 0) or 0) for _, row in tail.iterrows()]
+    if not nets:
+        return ""
+
+    total = sum(nets)
+    hari_pos = sum(1 for n in nets if n > 0)
+
+    def _fmt(n):
+        if abs(n) >= 1e12: return f"{n/1e12:+.2f} T"
+        if abs(n) >= 1e9: return f"{n/1e9:+.2f} M"
+        if abs(n) >= 1e6: return f"{n/1e6:+.2f} Jt"
+        return f"{n:+,.0f}"
+
+    arah = "akumulasi" if total > 0 else "distribusi"
+    if len(nets) >= 2:
+        trend = "naik" if nets[-1] > nets[0] else ("turun" if nets[-1] < nets[0] else "flat")
+    else:
+        trend = "flat"
+
+    return (
+        f"**Foreign Flow 5 hari terakhir:**\n"
+        f"- Total net: {_fmt(total)} ({arah} bersih)\n"
+        f"- {hari_pos}/{len(nets)} hari net buy\n"
+        f"- Tren: {trend}"
+    )
 # ═══════════════════════════════════════════════════════════════
 # HIGH-LEVEL ANALYZERS
 # ═══════════════════════════════════════════════════════════════
 def analisis_saham_dengan_ai(data_saham, riwayat, api_key, ticker=None):
-    """Analisis saham dengan Gemini AI. ticker optional → fetch broksum dari DB."""
-    riwayat_text = ""
-    if riwayat:
-        riwayat_text = "Riwayat analisis sebelumnya (termasuk hasil aktual jika tersedia):\n"
-        for r in riwayat:
-            base = f"- {r['Waktu']} | {r['Saham']} | Sinyal: {r['Sinyal']} | RRR: {r['RRR']} | Rezim: {r['Rezim']}"
-            if r.get("Actual_High") or r.get("Actual_Outcome"):
-                base += " | Hasil Aktual: "
-                if r.get("Actual_High"):
-                    base += f"High={r['Actual_High']}, "
-                if r.get("Actual_Low"):
-                    base += f"Low={r['Actual_Low']}, "
-                if r.get("Actual_Close"):
-                    base += f"Close={r['Actual_Close']}, "
-                if r.get("Actual_Outcome"):
-                    base += f"Outcome={r['Actual_Outcome']}"
-                if r.get("Entry_Miss"):
-                    base += " (Entry tidak tersentuh)"
-            ai_insight = r.get("AI_Insight", "").strip()
-            if ai_insight:
-                short_insight = (ai_insight[:120] + "...") if len(ai_insight) > 120 else ai_insight
-                base += f" | AI Insight: {short_insight}"
-            riwayat_text += base + "\n"
-    else:
-        riwayat_text = "Belum ada riwayat sebelumnya."
+    """Analisis saham dengan Gemini AI. ticker optional → fetch broksum dari DB.
+    
+    Hemat token: riwayat diagregasi, broksum hanya snapshot terbaru top-3, 
+    foreign flow diagregasi 5 hari.
+    """
+    ticker_clean = ticker or data_saham.get("Saham", "")
 
-    # ── Broksum context ──
+    # ── Riwayat (agregat, hemat ~94% token) ──
+    riwayat_text = _ringkas_riwayat(riwayat, ticker_clean)
+
+    # ── Broksum context (ringkas, hemat ~90% token) ──
     broksum_context = ""
     if ticker:
         try:
             from services.sheets_client import load_broksum_history
             history = load_broksum_history(ticker)
-            # ... (bagian broksum biarkan sama seperti aslinya) ...
             if history:
-                history_sorted = sorted(
-                    history, key=lambda r: str(r.get("upload_date", "")), reverse=True
-                )
-                broksum_entries = []
-                for h in history_sorted[:5]:
-                    buyers_list = json.loads(h.get("top_buyers", "[]")) if isinstance(h.get("top_buyers"), str) else h.get("top_buyers", [])
-                    sellers_list = json.loads(h.get("top_sellers", "[]")) if isinstance(h.get("top_sellers"), str) else h.get("top_sellers", [])
-                    buyers_text, buyers_sum = format_broker_list_for_ai(buyers_list)
-                    sellers_text, sellers_sum = format_broker_list_for_ai(sellers_list)
-                    broksum_entries.append(
-                        f"**Upload {h.get('upload_date', 'N/A')}**\n"
-                        f"  Status Bandarmologi: {h.get('bandarmology_status', 'N/A')}\n"
-                        f"  Pembeli (Komposisi: {buyers_sum}):\n{buyers_text}\n"
-                        f"  Penjual (Komposisi: {sellers_sum}):\n{sellers_text}\n"
-                        f"  Summary: {h.get('summary_narrative', 'N/A')[:180]}"
-                    )
-                broksum_context = (
-                    f"**🕵🏻‍♂️ Bandarmology (Broker Flow) — {len(history_sorted)} snapshot terakhir**\n\n"
-                    + "\n\n".join(broksum_entries)
-                )
-                if len(history_sorted) > 1:
-                    broksum_context += (
-                        f"\n\n**⚠️ PENTING:** Ada {len(history_sorted)} snapshot. "
-                        f"Bandingkan perubahan dominasi Bandar 🐋 vs Retail 🧑 antar waktu "
-                        f"untuk mendeteksi pola akumulasi atau distribusi secara presisi."
-                    )
+                broksum_context = _ringkas_broksum_tren(history)
         except Exception:
             pass
 
-    # ═══ TAMBAHAN BARU: Ambil Tren Foreign Flow dari DataFrame Sheets ═══
+    # ── Foreign flow (agregat, hemat ~80% token) ──
     foreign_flow_trend_text = ""
     if ticker:
         try:
             from services.sheets_client import load_foreign_flow_history
-            
-            # load_foreign_flow_history mengembalikan DataFrame
             f_df = load_foreign_flow_history(ticker, days=30)
-            
-            if f_df is not None and not f_df.empty:
-                # Ambil 5 hari terakhir untuk dikirim ke AI
-                last_5_days = f_df.tail(5)
-                
-                foreign_flow_trend_text = "**📈 Tren Foreign Flow (Beberapa Hari Terakhir):**\n"
-                for _, row in last_5_days.iterrows():
-                    f_date = row.get('date', 'N/A')
-                    f_buy = row.get('foreign_buy', 0)
-                    f_sell = row.get('foreign_sell', 0)
-                    f_net = row.get('net_foreign', 0)
-                    
-                    # Helper untuk memformat angka desimal menjadi Juta (Jt) / Miliar (M)
-                    def fmt_num(n):
-                        if n >= 1e12: return f"{n/1e12:.2f} T"
-                        if n >= 1e9: return f"{n/1e9:.2f} M"
-                        if n >= 1e6: return f"{n/1e6:.2f} Jt"
-                        return f"{n:,.0f}"
-                        
-                    foreign_flow_trend_text += f"- {f_date}: Net {fmt_num(f_net)} (Buy: {fmt_num(f_buy)}, Sell: {fmt_num(f_sell)})\n"
+            foreign_flow_trend_text = _ringkas_foreign_flow(f_df)
         except Exception as e:
             print(f"Gagal load foreign_flow_history di gemini_client: {e}")
-    # ═══════════════════════════════════════════════════════════════
 
-    # Masukkan variabel foreign_flow_trend_text ke dalam prompt
     prompt = build_stock_analysis_prompt(
         data_saham, riwayat_text, broksum_context, foreign_flow_trend_text
     )
-    
+
     response_text, err = call_gemini_auto_rotate(prompt)
     if err:
         return None, f"Gagal menghasilkan insight AI: {err}"
     return response_text, None
+def _ringkas_riwayat_global(riwayat_data, riwayat_actual):
+    """Agregasi riwayat global jadi statistik — hemat ~90% token vs raw dump.
+    Key lookup mengikuti pola project: (Waktu, Saham, Mode) → (Waktu, Saham, Gaya) → (Waktu, Saham)."""
+    if not riwayat_data:
+        return "Belum ada riwayat."
+
+    rows = []
+    for r in riwayat_data[:30]:
+        waktu = r.get("Waktu")
+        saham = r.get("Saham")
+        mode = r.get("Mode") or r.get("Gaya") or "SW"
+
+        actual = (
+            riwayat_actual.get((waktu, saham, mode))
+            or riwayat_actual.get((waktu, saham, r.get("Gaya")))
+            or riwayat_actual.get((waktu, saham))
+            or {}
+        )
+
+        outcome = str(actual.get("Outcome") or actual.get("Actual_Outcome") or "").upper().strip()
+        entry_miss = str(actual.get("Entry_Miss", "")).lower() in ("yes", "y", "true")
+
+        rows.append({
+            "mode": mode,
+            "rezim": str(r.get("Rezim") or "?"),
+            "sinyal": str(r.get("Sinyal") or "?"),
+            "rrr": float(r.get("RRR") or 0),
+            "sentimen": str(r.get("Sentimen") or "?"),
+            "win": outcome in ("TP", "PROFIT", "WIN", "HIT_TP"),
+            "loss": outcome in ("SL", "LOSS", "HIT_SL"),
+            "entry_miss": entry_miss,
+        })
+
+    resolved = [r for r in rows if r["win"] or r["loss"]]
+    n = len(resolved)
+    if n == 0:
+        return f"30 riwayat terakhir: 0 resolved (belum ada Outcome tercatat)."
+
+    def breakdown(key):
+        groups = {}
+        for r in resolved:
+            groups.setdefault(r[key], []).append(r)
+        parts = [
+            f"{k}: {len(items)}t WR {sum(1 for x in items if x['win']) / len(items) * 100:.0f}%"
+            for k, items in sorted(groups.items(), key=lambda kv: -len(kv[1]))
+        ]
+        return " | ".join(parts)
+
+    total_w = sum(1 for r in resolved if r["win"])
+    avg_rrr = sum(r["rrr"] for r in resolved) / n
+    entry_miss_count = sum(1 for r in resolved if r["entry_miss"])
+
+    lines = [
+        f"STATISTIK AGREGAT {n} trade resolved (dari {len(rows)} riwayat terakhir):",
+        f"- Overall WR: {total_w / n * 100:.1f}% ({total_w}W/{n - total_w}L), avg RRR {avg_rrr:.2f}",
+        f"- Entry miss: {entry_miss_count}/{n} ({entry_miss_count / n * 100:.0f}%)",
+        f"- Per mode: {breakdown('mode')}",
+        f"- Per rezim: {breakdown('rezim')}",
+        f"- Per sinyal: {breakdown('sinyal')}",
+        f"- Per sentimen: {breakdown('sentimen')}",
+    ]
+
+    if len(resolved) >= 20:
+        last10, prev10 = resolved[:10], resolved[10:20]
+        wr_last = sum(1 for x in last10 if x["win"]) / 10 * 100
+        wr_prev = sum(1 for x in prev10 if x["win"]) / 10 * 100
+        trend = "improving" if wr_last > wr_prev else ("declining" if wr_last < wr_prev else "stabil")
+        lines.append(f"- Tren: 10 terakhir WR {wr_last:.0f}% vs 10 sebelumnya {wr_prev:.0f}% ({trend})")
+
+    return "\n".join(lines)
+
 
 def analisis_riwayat_global(riwayat_data, riwayat_actual, api_key):
+    """Analisis riwayat global — input agregat, hemat ~90% token."""
     if not riwayat_data:
         return None, "Belum ada riwayat."
-    prompt = build_riwayat_header()
-    for r in riwayat_data[:30]:
-        gaya_label = "📆 SW" if r.get("Gaya") == "SW" else "⏱️ DT"
-        base = f"- {r['Waktu']}|{gaya_label}|{r['Saham']}|Sinyal:{r['Sinyal']}|Harga:{r['Harga']}|RRR:{r['RRR']}|Sentimen:{r['Sentimen']}|Rezim:{r['Rezim']}|TP%:{r['TP%']}%|SL%:{r['SL%']}%"
 
-        gaya = r.get("Gaya", "SW")
-        key_actual = (r.get("Waktu"), r.get("Saham"), gaya)
-        actual = riwayat_actual.get(key_actual) or riwayat_actual.get((r.get("Waktu"), r.get("Saham")), {})
-        if actual:
-            base += " | Hasil Aktual: "
-            details = []
-            if actual.get("Actual_High"):
-                details.append(f"High={actual['Actual_High']}")
-            if actual.get("Actual_Low"):
-                details.append(f"Low={actual['Actual_Low']}")
-            if actual.get("Actual_Close"):
-                details.append(f"Close={actual['Actual_Close']}")
-            if actual.get("Outcome"):
-                details.append(f"Outcome={actual['Outcome']}")
-            if actual.get("Entry_Miss") == "Yes":
-                details.append("Entry Tidak Tersentuh")
-            base += ", ".join(details)
+    agregat = _ringkas_riwayat_global(riwayat_data, riwayat_actual)
+    prompt = build_riwayat_header() + agregat + "\n\n" + RIWAYAT_ANALYSIS_SUFFIX
 
-        prompt += base + "\n"
-
-    prompt += RIWAYAT_ANALYSIS_SUFFIX
     response_text, err = call_gemini_auto_rotate(prompt)
     if err:
         return None, err
     return response_text, None
 
-
-def evaluasi_mode_dengan_ai(res_swing, res_day, ticker_raw, api_key):
-    """Evaluasi AI Gemini untuk membandingkan mode Swing vs Day Trade."""
-    prompt = build_mode_evaluation_prompt(res_swing, res_day, ticker_raw)
-
-    gen_config = {"response_mime_type": "application/json"}
-    raw_text, err = call_gemini_auto_rotate(prompt, generation_config=gen_config)
-
-    if err or not raw_text:
-        raw_text, err = call_gemini_auto_rotate(prompt)
-        if err or not raw_text:
-            return None, f"Gagal memanggil Gemini: {err}"
-
-    # Tier 1: Direct
+def evaluasi_mode_dengan_ai(res_swing, res_day, ticker_raw, api_key=None):
+    """Evaluasi mode Swing vs Day Trade — LOKAL, tanpa panggil Gemini (hemat token)."""
     try:
-        data = json.loads(raw_text)
-        if isinstance(data, dict) and "swing_score" in data:
-            return data, None
-    except Exception:
-        pass
-
-    # Tier 2: Extract object
-    match = re.search(r'\{[^{}]*"swing_score"[^{}]*\}', raw_text, re.DOTALL)
-    if not match:
-        match = re.search(r"\{.*\}", raw_text, re.DOTALL)
-    if match:
-        try:
-            data = json.loads(match.group(0), strict=False)
-            if isinstance(data, dict) and "swing_score" in data:
-                return data, None
-        except Exception:
-            pass
-
-    # Tier 3: Field-by-field
-    swing_match = re.search(r'"swing_score"\s*:\s*(\d+(?:\.\d+)?)', raw_text)
-    day_match = re.search(r'"day_score"\s*:\s*(\d+(?:\.\d+)?)', raw_text)
-    reason_match = re.search(r'"reasoning"\s*:\s*"([^"]+)"', raw_text)
-    if swing_match and day_match:
-        return {
-            "swing_score": float(swing_match.group(1)),
-            "day_score": float(day_match.group(1)),
-            "reasoning": reason_match.group(1) if reason_match else "Evaluasi AI Gemini untuk kesesuaian mode.",
-        }, None
-
-    return None, "Format JSON AI tidak dapat diparse"
-
-
+        data = evaluate_mode(res_swing, res_day, ticker_raw)
+        return data, None
+    except Exception as e:
+        return None, f"evaluate_mode error: {e}"
 # ═══════════════════════════════════════════════════════════════
 # VISION — BROKSUM SCAN
 # ═══════════════════════════════════════════════════════════════
