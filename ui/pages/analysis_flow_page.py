@@ -123,11 +123,60 @@ def render_analysis_flow_page(
 
     alasan_final = ai_reason if ai_reason else alasan_default
 
-    st.success(
-        f"🏆 **Rekomendasi Mode: {mode_terbaik}** — {alasan_final}\n\n"
-        f"`{mode_badge}` | Skor Final: **{best_final_score:.1f}/100** "
-        f"(Swing: {final_swing_score:.1f} vs Day: {final_day_score:.1f})"
-    )
+    # ---------------------------------------------------------
+    # BANNER REKOMENDASI MODE (MODERN SPLIT CARD)
+    # ---------------------------------------------------------
+    if mode_terbaik == "Swing Trade":
+        accent_color = "#00C853"  # Hijau
+        icon = "📈"
+    else:
+        accent_color = "#FF9100"  # Oranye
+        icon = "⚡"
+
+    banner_html = f"""
+    <div style="
+        background: linear-gradient(135deg, #1E1E1E 0%, #2D2D2D 100%);
+        border-left: 6px solid {accent_color};
+        border-radius: 10px;
+        padding: 20px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        margin-bottom: 25px;
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    ">
+        <div style="display: flex; align-items: center; gap: 20px; flex: 1;">
+            <div style="font-size: 45px;">{icon}</div>
+            <div>
+                <div style="color: #A0A0A0; font-size: 12px; text-transform: uppercase; letter-spacing: 1px;">Rekomendasi Mode</div>
+                <div style="color: {accent_color}; font-size: 26px; font-weight: 800; margin: 5px 0;">{mode_terbaik}</div>
+                <div style="color: #E0E0E0; font-size: 14px; margin-bottom: 5px;">
+                    Skor Final: <b>{best_final_score:.1f}/100</b>
+                </div>
+                <div style="color: #B0B0B0; font-size: 13px; margin-bottom: 8px; line-height: 1.4; max-width: 600px;">
+                    {alasan_final}
+                </div>
+                <div style="color: #777; font-size: 11px; font-style: italic;">
+                    {mode_badge}
+                </div>
+            </div>
+        </div>
+        
+        <div style="display: flex; gap: 15px; text-align: center;">
+            <div style="background: rgba(0,200,83,0.1); padding: 12px 20px; border-radius: 8px; border: 1px solid rgba(0,200,83,0.3);">
+                <div style="color: #A0A0A0; font-size: 11px; text-transform: uppercase;">Swing</div>
+                <div style="color: #00C853; font-size: 22px; font-weight: bold;">{final_swing_score:.1f}</div>
+            </div>
+            <div style="background: rgba(255,145,0,0.1); padding: 12px 20px; border-radius: 8px; border: 1px solid rgba(255,145,0,0.3);">
+                <div style="color: #A0A0A0; font-size: 11px; text-transform: uppercase;">Day</div>
+                <div style="color: #FF9100; font-size: 22px; font-weight: bold;">{final_day_score:.1f}</div>
+            </div>
+        </div>
+    </div>
+    """
+    st.markdown(banner_html, unsafe_allow_html=True)
+    # ---------------------------------------------------------
 
     # ----- TAMPILKAN HASIL KETIGA MODE DALAM TAB -----
     tab_swing, tab_day, tab_bandar = st.tabs([
