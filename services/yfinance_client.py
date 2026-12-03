@@ -623,8 +623,8 @@ def fetch_all_idx_stocks():
 def get_daftar_saham(mode):
     """Return list kode saham (tanpa .JK) berdasarkan mode scan."""
     lq45 = ["AADI", "ADMR", "ADRO", "AKRA", "AMMN", "AMRT", "ANTM", "ASII", "BBCA", "BBNI", "BBRI", "BBTN", "BMRI", "BRPT", "BUMI", "CPIN", "CUAN", "DEWA", "EMTK", "ESSA",
-            "EXCL", "HRTA", "ICBP", "INCO", "INDF", "INDY", "INKP", "ISAT", "ITMG", "JPFA", "KLBF", "MAPI", "MBMA", "MDKA", "MEDC", "PGAS", "PGEO", "PTBA", "SCMA", "TLKM",
-            "UNTR", "UNVR", "WIFI", "GOTO", "NCKL"]
+            "EXCL", "HRTA", "ICBP", "INCO", "INDF", "INDY", "INKP", "ISAT", "ITMG", "JPFA", "KLBF", "PWON", "MBMA", "MDKA", "MEDC", "PGAS", "GGRM", "PTBA", "SCMA", "TLKM",
+            "UNTR", "UNVR", "WIFI", "GOTO", "ERAA"]
 
     papan_utama = lq45 + ["AALI", "ABMM", "ACES", "ADHI", "AISA", "ALDO", "AMAG", "APLN", "ARNA", "ARTO", "ASGR", "ASRI", "ASSA", "AUTO", "BACA", "BALI", "BAYU", "BBHI", "BBMD", "BBYB",
                           "BCAP", "BDMN", "BEST", "BFIN", "BGTG", "BINA", "BIRD", "BISI", "BJBR", "BJTM", "BKSL", "BMTR", "BNGA", "BNII", "BNLI", "BRMS", "BSDE", "BSIM", "BSSR", "BTPN",
