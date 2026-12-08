@@ -99,8 +99,14 @@ def _execute_scan(mode_scan: str, likuiditas_min: int, max_price: int):
         st.stop()
 
     hasil_scan.sort(key=lambda x: x['techScore'], reverse=True)
-    buy_signals = [r for r in hasil_scan if r['techScore'] > 0.05]
-    sell_signals = [r for r in hasil_scan if r['techScore'] < -0.05]
+    # Filter ketat: wajib sinyal BUY (bukan NEUTRAL/OVERBOUGHT), RSI <= 70, dan RRR >= 1.0
+    buy_signals = [
+        r for r in hasil_scan
+        if "BUY" in r.get('signal', '')
+        and r.get('rsi', 50.0) <= 70.0
+        and r.get('rrr', 0.0) >= 1.0
+    ]
+    sell_signals = [r for r in hasil_scan if "SELL" in r.get('signal', '') or r['techScore'] < -0.20]
     top_buys = buy_signals[:10]
     top_sells = sorted(sell_signals, key=lambda x: x['techScore'])[:10]
 
@@ -158,7 +164,7 @@ def _render_scan_results(mode_scan: str, likuiditas_min: int, ai_rerank: bool, m
         top_buys = [r for r in top_buys if r['ticker'].replace(".JK", "").strip().upper() not in dict_active_swings]
 
     st.title("🔍 Scanner Saham IDX (V12 Tech Score)")
-    st.write(f"Mode: {mode_scan} | Likuiditas Min: Rp {likuiditas_min:,.0f}/hari | Maks Harga: Rp {max_price:,.0f}")
+    st.write(f"Mode: {mode_scan} | Likuiditas Min: Rp {likuiditas_min:,.0f}/hari")
     st.markdown(f"✅ **Berhasil scan:** {hasil_scan_count}/{daftar_saham_count} saham")
     st.markdown(f"📈 Kandidat Beli: {len(buy_signals)} | 📉 Kandidat Jual: {len(sell_signals)}")
 
