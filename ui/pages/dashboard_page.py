@@ -371,6 +371,55 @@ def render_dashboard_page():
                 "💡 Belum cukup data. Butuh minimal 3 evaluasi per kombinasi "
                 "regime × signal type untuk ditampilkan di tabel di atas."
             )
+
+    with st.expander("🧠 Global Machine Learning (Cross-Emiten)", expanded=False):
+        from services.ml_service import get_or_train_global_ml
+        _retrain_clicked = st.button("🔄 Latih Ulang Model ML Global", key="retrain_global_ml_btn")
+        ml_bundle = get_or_train_global_ml(force_retrain=_retrain_clicked)
+
+        n_tot = ml_bundle.get("n_total_riwayat", 0)
+        n_ev = ml_bundle.get("n_evaluated", 0)
+        n_win = ml_bundle.get("n_win", 0)
+        n_loss = ml_bundle.get("n_loss", 0)
+
+        if not ml_bundle.get("ready"):
+            st.info(
+                f"⏳ Data terevaluasi (WIN/LOSS): **{n_ev}** dari {n_tot} riwayat "
+                f"(butuh minimal 30 sampel WIN & LOSS untuk melatih model ML global)."
+            )
+        else:
+            ev = ml_bundle.get("eval", {})
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Sampel ML (WIN/LOSS)", f"{n_ev}", delta=f"{n_win}W / {n_loss}L", delta_color="off")
+            if ev.get("ready"):
+                cv_acc = ev["cv_accuracy"] * 100
+                base_acc = ev["baseline_accuracy"] * 100
+                m2.metric("Walk-Forward Acc", f"{cv_acc:.1f}%", delta=f"{cv_acc - base_acc:+.1f}% vs baseline")
+                m3.metric("ROC-AUC (OOF)", f"{ev['cv_auc']:.3f}")
+                m4.metric("Brier Score", f"{ev['cv_brier']:.3f}", help="Makin kecil makin terkalibrasi (0.25 = tebak 50%)")
+            else:
+                m2.metric("Win Rate", f"{(n_win / max(n_ev, 1))*100:.1f}%")
+
+            fi = ml_bundle.get("feature_importance", [])
+            if fi:
+                st.markdown("**📊 Pengaruh Fitur Lintas Emiten (Koefisien Terstandarisasi)**")
+                df_fi = pd.DataFrame([
+                    {
+                        "Fitur": item["label"],
+                        "Arah": "📈 Naikkan P(WIN)" if item["coef"] >= 0 else "📉 Turunkan P(WIN)",
+                        "Bobot": round(item["coef"], 3),
+                    }
+                    for item in fi[:10]
+                ])
+                st.dataframe(df_fi, use_container_width=True, hide_index=True)
+
+            lc = ev.get("learning_curve", []) if ev.get("ready") else []
+            if len(lc) >= 2:
+                st.markdown("**📈 Kurva Belajar (Walk-Forward Accuracy per Jumlah Data)**")
+                df_lc = pd.DataFrame(lc)
+                df_lc["Akurasi (%)"] = (df_lc["accuracy"] * 100).round(1)
+                st.line_chart(df_lc.set_index("n_train")["Akurasi (%)"])
+
     st.markdown('<div style="height: 32px;"></div>', unsafe_allow_html=True)
     st.markdown("""
     <div style="margin: 0 0 16px 0;">
