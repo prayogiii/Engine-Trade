@@ -51,3 +51,25 @@ def test_catalyst_unknown():
     # Saham tidak terdaftar dan info kosong
     res = get_sector_catalyst("UNKNOWN_TICKER", {})
     assert res is None
+
+
+def test_global_company_query_and_fetch(monkeypatch):
+    from services.news_client import build_global_company_query, get_global_company_news
+
+    q = build_global_company_query("TLKM.JK", {"longName": "PT Telkom Indonesia (Persero) Tbk"})
+    assert "Telkom Indonesia" in q
+    assert "TLKM.JK" in q
+
+    def fake_rss(query_str, num=5, days_back=14, lang="en"):
+        assert lang == "en"
+        return [
+            {"title": "Telkom Indonesia expands data center capacity", "summary": "", "source": "Google News", "published": "", "published_ts": 1700000000},
+            {"title": "Unrelated global headline about Apple", "summary": "", "source": "Google News", "published": "", "published_ts": 1700000000},
+        ], None
+
+    monkeypatch.setattr("services.news_client.get_google_news_rss", fake_rss)
+    get_global_company_news.clear()
+    res = get_global_company_news("TLKM", {"longName": "PT Telkom Indonesia (Persero) Tbk"}, num=2)
+    assert len(res) == 1
+    assert res[0]["source"] == "Global: TLKM"
+    assert res[0]["is_global"] is True
