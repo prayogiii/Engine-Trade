@@ -200,8 +200,9 @@ def display_analysis_result(res):
         _ml_p = res["ml_win_prob"]
         _ml_n = res.get("ml_n_samples", 0)
         _ml_acc = res.get("ml_cv_accuracy")
+        _ml_scope = res.get("ml_model_scope") or "Global"
         _ml_delta = f"CV Acc: {_ml_acc*100:.1f}%" if _ml_acc is not None else f"{_ml_n} data"
-        col3.metric(f"🤖 ML Win Prob (N={_ml_n})", f"{_ml_p:.1f}%", delta=_ml_delta, delta_color="off")
+        col3.metric(f"🤖 ML Win Prob ({_ml_scope}, N={_ml_n})", f"{_ml_p:.1f}%", delta=_ml_delta, delta_color="off")
     # ═══ OUTLOOK 30 HARI — hanya untuk Swing ═══
     if not is_daytrade and res.get('estimasi_30d_label'):
         st.markdown(
