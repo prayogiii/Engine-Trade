@@ -99,3 +99,45 @@ def test_insufficient_data_returns_not_ready():
     bundle = train_and_evaluate_global_ml(riwayat, actual)
     assert bundle["ready"] is False
     assert bundle["model"] is None
+
+
+def test_mode_specific_sw_and_dt_routing_and_fallback():
+    """SW dan DT punya model terpisah jika >=30 sampel, dan fallback ke Global jika <30."""
+    riwayat_sw, actual_sw = _make_synthetic_history(60)
+    # Tambahkan 15 sampel DT (<30) → DT harus fallback ke Global, SW harus ready
+    riwayat_dt = []
+    actual_dt = {}
+    for i in range(15):
+        waktu = f"2026-03-{(i % 20) + 1:02d} 10:00"
+        saham = f"DT{i:02d}"
+        is_win = i % 2 == 0
+        riwayat_dt.append({
+            "Waktu": waktu, "Saham": saham, "Gaya": "DT",
+            "Score": "0.4" if is_win else "-0.3",
+            "RSI": "58" if is_win else "75",
+            "Vol_Surge": "+80%" if is_win else "-20%",
+            "ZScore": "0.5", "Trend_Consistency": "80%", "Beta": "1.1",
+            "Momentum": "3.0%" if is_win else "-2.0%",
+            "RRR": "2.0" if is_win else "0.8",
+            "Sentimen": "0.3", "Prob Naik": "65%" if is_win else "40%",
+            "Coppock": "Rising", "Rezim": "STABLE BULLISH",
+        })
+        actual_dt[(waktu, saham, "DT")] = {"Outcome": "WIN" if is_win else "LOSS"}
+
+    bundle = train_and_evaluate_global_ml(riwayat_sw + riwayat_dt, {**actual_sw, **actual_dt})
+    assert bundle["ready"] is True
+    assert bundle["modes"]["SW"]["ready"] is True
+    assert bundle["modes"]["DT"]["ready"] is False
+
+    base_metrics = {
+        "signal_score": 0.4, "rsi14": 56.0, "vol_surge_pct": 80.0,
+        "zscore_val": 0.4, "trend_consistency": 80.0, "beta_ihsg": 1.1,
+        "mom5d": 3.0, "rrr": 2.2, "avg_sentiment": 0.3, "prob_bull": 65.0,
+        "coppock_status": "Turning Up", "regime": "STABLE BULLISH",
+    }
+    pred_sw = predict_win_prob(bundle, {**base_metrics, "is_daytrade": False})
+    pred_dt = predict_win_prob(bundle, {**base_metrics, "is_daytrade": True})
+    assert pred_sw["ml_model_scope"] == "SW"
+    assert pred_dt["ml_model_scope"] == "Global"
+    assert pred_sw["ml_active"] is True
+    assert pred_dt["ml_active"] is True
