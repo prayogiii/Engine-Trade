@@ -29,7 +29,7 @@ from services.sheets_client import (
 from services.news_client import (
     get_google_news_rss, get_kontan_news, get_cnbc_rss_news, get_ipot_news,
     filter_relevant, analyze_sentiment_weighted,
-    get_sector_catalyst, get_global_sector_news,
+    get_sector_catalyst, get_global_sector_news, get_global_company_news,
     TRANSLATOR_AVAILABLE, GoogleTranslator, NEWS_FETCH_LOOKBACK_DAYS,
 )
 
@@ -187,11 +187,19 @@ def load_news_and_sentiment(ticker_raw: str, ticker_info: dict) -> dict:
         ticker_raw, ticker_info=ticker_info,
     )
 
-    # Cek apakah ada katalis sektor / komoditas global
+    # Berita global: gabungkan berita global spesifik emiten + katalis sektor/komoditas
+    global_company = get_global_company_news(ticker_raw, ticker_info=ticker_info, num=2)
     catalyst = get_sector_catalyst(ticker_raw, ticker_info)
-    global_news = []
+    global_sector = []
     if catalyst:
-        global_news = get_global_sector_news(catalyst["label"], catalyst["query"], num=2)
+        global_sector = get_global_sector_news(catalyst["label"], catalyst["query"], num=2)
+
+    global_news = []
+    _seen_g = set()
+    for g in global_company + global_sector:
+        if g['title'] not in _seen_g:
+            _seen_g.add(g['title'])
+            global_news.append(g)
 
     max_global = min(2, len(global_news))
     TARGET_TOTAL = 5
