@@ -42,14 +42,16 @@ def predict_live_win_prob(
     riwayat: list[dict] | None = None,
     riwayat_actual: dict | None = None,
 ) -> dict:
-    """Prediksi P(WIN) untuk analisis live secara aman (fail-safe)."""
+    """Prediksi P(WIN) untuk analisis live secara aman (otomatis pilih SW/DT atau fallback Global)."""
     try:
         bundle = get_or_train_global_ml(riwayat=riwayat, riwayat_actual=riwayat_actual)
         if not bundle.get("ready"):
-            return {"ml_active": False, "ml_win_prob": None, "ml_n_samples": bundle.get("n_evaluated", 0)}
-        res = predict_win_prob(bundle.get("model"), metrics)
-        ev = bundle.get("eval", {})
-        res["ml_cv_accuracy"] = ev.get("cv_accuracy")
-        return res
+            return {
+                "ml_active": False,
+                "ml_win_prob": None,
+                "ml_n_samples": bundle.get("n_evaluated", 0),
+                "ml_model_scope": None,
+            }
+        return predict_win_prob(bundle, metrics)
     except Exception:
-        return {"ml_active": False, "ml_win_prob": None, "ml_n_samples": 0}
+        return {"ml_active": False, "ml_win_prob": None, "ml_n_samples": 0, "ml_model_scope": None}
