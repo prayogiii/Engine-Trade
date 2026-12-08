@@ -130,14 +130,28 @@ def score_stock_tech(df_stock, ticker, ihsg_data, v12_mem=None, max_price=10000)
         z_score_val = float(np.clip((last_price - sma20) / sigma_price, -5.0, 5.0))
         mr_norm = np.clip(-z_score_val / 3.0, -1, 1)  # /3.0 konsisten dengan analysis_engine
 
-        # RSI — filter/bonus, BUKAN komponen score (anti double-count dengan MeanRev/ZScore)
-        rsi_ch = s_ret[-14:]
-        gains = np.mean(rsi_ch[rsi_ch > 0]) if np.any(rsi_ch > 0) else 0.0
-        losses = -np.mean(rsi_ch[rsi_ch < 0]) if np.any(rsi_ch < 0) else 1e-6
-        rsi_val = 100.0 - (100.0 / (1.0 + gains / (losses + 1e-9)))
-        rsi_bonus   = +0.06 if rsi_val < 25 else 0.0
-        rsi_penalty = -0.08 if rsi_val > 75 else 0.0
-        rsi_adj     = rsi_bonus + rsi_penalty
+        # Wilder's RSI(14) pada harga penutupan (standar TradingView / core.backtest)
+        _close_s = pd.Series(closes, dtype=float)
+        _delta = _close_s.diff()
+        _gain = _delta.clip(lower=0.0).ewm(alpha=1.0 / 14.0, adjust=False).mean()
+        _loss = (-_delta.clip(upper=0.0)).ewm(alpha=1.0 / 14.0, adjust=False).mean()
+        _g_last = float(_gain.iloc[-1])
+        _l_last = float(_loss.iloc[-1])
+        if _l_last <= 1e-12:
+            rsi_val = 100.0 if _g_last > 1e-12 else 50.0
+        else:
+            rsi_val = float(100.0 - (100.0 / (1.0 + _g_last / _l_last)))
+
+        rsi_bonus = +0.06 if rsi_val < 25 else 0.0
+        if rsi_val > 75:
+            rsi_penalty = -0.30
+        elif rsi_val > 70:
+            rsi_penalty = -0.18
+        elif rsi_val > 65:
+            rsi_penalty = -0.08
+        else:
+            rsi_penalty = 0.0
+        rsi_adj = rsi_bonus + rsi_penalty
 
         # Volume Surge
         vol_ma20 = np.mean(volumes[-20:]) if len(volumes) >= 20 else volumes[-20:].mean()
@@ -176,7 +190,12 @@ def score_stock_tech(df_stock, ticker, ihsg_data, v12_mem=None, max_price=10000)
             score_rebound = -1.0
 
         # Hierarki Penentuan Tipe Setup & Scoring (Mutually Exclusive):
-        is_strong_leader = (rs_norm >= 0.50 or rs_blend >= 0.030) and (rsi_val >= 46.0 or (last_price > sma20 and vol_surge > 0))
+        # Saham overbought (RSI > 70) tidak boleh masuk klasifikasi Strong Leader / Breakout BUY
+        is_strong_leader = (
+            (rs_norm >= 0.50 or rs_blend >= 0.030)
+            and (rsi_val < 70.0)
+            and (rsi_val >= 46.0 or (last_price > sma20 and vol_surge > 0))
+        )
 
         if is_strong_leader:
             tech_score = score_leader
@@ -184,37 +203,41 @@ def score_stock_tech(df_stock, ticker, ihsg_data, v12_mem=None, max_price=10000)
         elif is_oversold and has_rebound_trigger and score_rebound > score_leader:
             tech_score = score_rebound
             setup_type = "🎯 Oversold Rebound"
-        elif breakout_bonus > 0:
+        elif breakout_bonus > 0 and rsi_val <= 70.0:
             tech_score = score_leader
             setup_type = "🚀 Breakout Play"
         else:
             tech_score = score_leader
-            if rs_norm >= 0.15:
+            if rs_norm >= 0.15 and rsi_val < 70.0:
                 setup_type = "🔥 Strong Leader"
             else:
                 setup_type = "⚡ Trend Follower"
 
         tech_score = float(np.clip(tech_score, -1.0, 1.0))
 
-        # Sinyal — threshold dinamis
+        # Sinyal — threshold dinamis (lebih ketat)
         _ema20_ihsg = pd.Series(i_adj).ewm(span=20, adjust=False).mean().iloc[-1]
         _sma20_ihsg = np.mean(i_adj[-20:])
         risk_on_pre = _ema20_ihsg > _sma20_ihsg and i_ret5 > 0
 
         if risk_on_pre:
-            th_strong, th_buy, th_weak = 0.50, 0.30, 0.15
+            th_strong, th_buy, th_weak = 0.55, 0.35, 0.20
         else:
             if setup_type == "🎯 Oversold Rebound":
-                th_strong, th_buy, th_weak = 0.55, 0.35, 0.15
+                th_strong, th_buy, th_weak = 0.55, 0.38, 0.20
             else:
-                th_strong, th_buy, th_weak = 0.60, 0.40, 0.20
+                th_strong, th_buy, th_weak = 0.62, 0.42, 0.22
 
-        if tech_score > th_strong:    signal = "STRONG BUY ▲▲"
+        # Hard Overbought Guard: RSI > 70 tidak boleh lolos sebagai sinyal BUY
+        if rsi_val > 70.0 and tech_score > th_weak:
+            tech_score = float(min(tech_score, th_weak * 0.9))
+            signal = "OVERBOUGHT ⚠️"
+        elif tech_score > th_strong:  signal = "STRONG BUY ▲▲"
         elif tech_score > th_buy:     signal = "BUY ▲"
         elif tech_score > th_weak:    signal = "WEAK BUY ▲"
         elif tech_score < -th_strong: signal = "STRONG SELL ▼▼"
         elif tech_score < -th_buy:    signal = "SELL ▼"
-        else:                          signal = "NEUTRAL →"
+        else:                         signal = "NEUTRAL →"
 
         # Regime
         ema20_ihsg = pd.Series(i_adj).ewm(span=20, adjust=False).mean().iloc[-1]
