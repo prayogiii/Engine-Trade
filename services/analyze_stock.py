@@ -704,4 +704,27 @@ def analyze_stock(ticker_input, harga_manual, harga_terakhir_manual,
     # Dual Entry Mode audit (Poin 3)
     result["entry_mode_used"] = entry_mode_used
     result["entry_mode_reason"] = entry_mode_reason
+
+    # Global Cross-Emiten ML Win Probability
+    from services.ml_service import predict_live_win_prob
+    _ml_pred = predict_live_win_prob({
+        "signal_score": signal_score,
+        "rsi14": rsi14,
+        "vol_surge_pct": vol_surge_pct,
+        "zscore_val": zscore_val,
+        "trend_consistency": trend_consistency,
+        "beta_ihsg": beta_ihsg,
+        "mom5d": float(df['Mom5D'].iloc[-1]),
+        "rrr": rrr,
+        "avg_sentiment": avg_sentiment,
+        "prob_bull": prob_bull,
+        "coppock_status": coppock_status,
+        "is_daytrade": is_daytrade,
+        "regime": regime,
+    })
+    result["ml_active"] = _ml_pred.get("ml_active", False)
+    result["ml_win_prob"] = _ml_pred.get("ml_win_prob")
+    result["ml_n_samples"] = _ml_pred.get("ml_n_samples", 0)
+    result["ml_cv_accuracy"] = _ml_pred.get("ml_cv_accuracy")
+    result["ml_model_scope"] = _ml_pred.get("ml_model_scope")
     return result
