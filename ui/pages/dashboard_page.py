@@ -372,25 +372,27 @@ def render_dashboard_page():
                 "regime × signal type untuk ditampilkan di tabel di atas."
             )
 
-    with st.expander("🧠 Global Machine Learning (Cross-Emiten)", expanded=False):
+    with st.expander("🧠 Global & Mode-Specific Machine Learning (SW / DT)", expanded=False):
         from services.ml_service import get_or_train_global_ml
-        _retrain_clicked = st.button("🔄 Latih Ulang Model ML Global", key="retrain_global_ml_btn")
+        _retrain_clicked = st.button("🔄 Latih Ulang Model ML", key="retrain_global_ml_btn")
         ml_bundle = get_or_train_global_ml(force_retrain=_retrain_clicked)
 
         n_tot = ml_bundle.get("n_total_riwayat", 0)
-        n_ev = ml_bundle.get("n_evaluated", 0)
-        n_win = ml_bundle.get("n_win", 0)
-        n_loss = ml_bundle.get("n_loss", 0)
+        modes = ml_bundle.get("modes", {})
 
-        if not ml_bundle.get("ready"):
-            st.info(
-                f"⏳ Data terevaluasi (WIN/LOSS): **{n_ev}** dari {n_tot} riwayat "
-                f"(butuh minimal 30 sampel WIN & LOSS untuk melatih model ML global)."
-            )
-        else:
-            ev = ml_bundle.get("eval", {})
+        def _render_ml_scope(scope_data, scope_label):
+            n_ev = scope_data.get("n_evaluated", 0)
+            n_win = scope_data.get("n_win", 0)
+            n_loss = scope_data.get("n_loss", 0)
+            if not scope_data.get("ready"):
+                st.info(
+                    f"⏳ **{scope_label}**: Data terevaluasi **{n_ev}** sampel WIN/LOSS "
+                    f"(butuh minimal 30 sampel WIN & LOSS). Fallback otomatis ke model Global."
+                )
+                return
+            ev = scope_data.get("eval", {})
             m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Sampel ML (WIN/LOSS)", f"{n_ev}", delta=f"{n_win}W / {n_loss}L", delta_color="off")
+            m1.metric(f"Sampel {scope_label}", f"{n_ev}", delta=f"{n_win}W / {n_loss}L", delta_color="off")
             if ev.get("ready"):
                 cv_acc = ev["cv_accuracy"] * 100
                 base_acc = ev["baseline_accuracy"] * 100
@@ -400,9 +402,9 @@ def render_dashboard_page():
             else:
                 m2.metric("Win Rate", f"{(n_win / max(n_ev, 1))*100:.1f}%")
 
-            fi = ml_bundle.get("feature_importance", [])
+            fi = scope_data.get("feature_importance", [])
             if fi:
-                st.markdown("**📊 Pengaruh Fitur Lintas Emiten (Koefisien Terstandarisasi)**")
+                st.markdown(f"**📊 Pengaruh Fitur {scope_label} (Koefisien Terstandarisasi)**")
                 df_fi = pd.DataFrame([
                     {
                         "Fitur": item["label"],
@@ -415,10 +417,19 @@ def render_dashboard_page():
 
             lc = ev.get("learning_curve", []) if ev.get("ready") else []
             if len(lc) >= 2:
-                st.markdown("**📈 Kurva Belajar (Walk-Forward Accuracy per Jumlah Data)**")
+                st.markdown(f"**📈 Kurva Belajar {scope_label} (Walk-Forward Accuracy)**")
                 df_lc = pd.DataFrame(lc)
                 df_lc["Akurasi (%)"] = (df_lc["accuracy"] * 100).round(1)
                 st.line_chart(df_lc.set_index("n_train")["Akurasi (%)"])
+
+        st.caption(f"Total riwayat tersimpan: **{n_tot}** analisis | Fitur: **19** (indikator + zona RSI + interaksi)")
+        tab_sw, tab_dt, tab_gl = st.tabs(["📆 Swing (SW)", "⏱️ Daytrade (DT)", "🌐 Global Gabungan"])
+        with tab_sw:
+            _render_ml_scope(modes.get("SW", {}), "Swing (SW)")
+        with tab_dt:
+            _render_ml_scope(modes.get("DT", {}), "Daytrade (DT)")
+        with tab_gl:
+            _render_ml_scope(ml_bundle, "Global")
 
     st.markdown('<div style="height: 32px;"></div>', unsafe_allow_html=True)
     st.markdown("""
