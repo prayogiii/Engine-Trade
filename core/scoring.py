@@ -85,6 +85,7 @@ def compute_v12_score_series(
     dataframe, adaptive_w, mom_th, avg_sent,
     use_live_factors=False,
     coppock_val=0.0, bandar_flow_val=0.0, foreign_zscore_val=0.0,
+    beta_val=0.0,
 ):
     """
     Hitung V12 score per baris.
@@ -105,9 +106,10 @@ def compute_v12_score_series(
         s_copp = float(np.clip(coppock_val / 10.0, -1, 1))
         s_bandar = bandar_flow_val
         s_foreign = foreign_zscore_val
+        s_beta = float(np.clip(beta_val, -1, 1))
         w_norm = 1.0
     else:
-        s_sent = s_copp = s_bandar = s_foreign = 0.0
+        s_sent = s_copp = s_bandar = s_foreign = s_beta = 0.0
         w_active = (
             adaptive_w.get("Momentum", 0.23) +
             adaptive_w.get("MeanRev", 0.15) +
@@ -122,7 +124,8 @@ def compute_v12_score_series(
         s_sent * adaptive_w.get("AI_Senti", 0.17) +
         s_copp * adaptive_w.get("Coppock", 0.18) +
         s_bandar * adaptive_w.get("Bandar_Flow", 0.15) +
-        s_foreign * adaptive_w.get("Foreign_ZScore", 0.10)
+        s_foreign * adaptive_w.get("Foreign_ZScore", 0.10) +
+        s_beta * adaptive_w.get("Beta_IHSG", 0.15)
     ) * w_norm
     return score
 
