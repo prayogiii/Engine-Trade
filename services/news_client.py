@@ -398,6 +398,52 @@ def get_global_sector_news(category_label: str, query_str: str, num: int = 2, da
         return []
 
 
+def build_global_company_query(ticker: str, ticker_info: dict | None = None) -> str:
+    """Bangun query Google News US (bahasa Inggris) khusus untuk emiten tertentu."""
+    ticker_clean = str(ticker).upper().replace(".JK", "").strip()
+    if not ticker_clean:
+        return ""
+    company_name = ""
+    if ticker_info and isinstance(ticker_info, dict):
+        raw_name = ticker_info.get("longName") or ticker_info.get("shortName") or ""
+        cleaned = re.sub(r"\b(Tbk|PT|Persero|Perseroan|Terbuka)\b", "", raw_name, flags=re.IGNORECASE)
+        cleaned = re.sub(r"[,.\-]+", " ", cleaned)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip()
+        if len(cleaned) >= 4:
+            company_name = cleaned
+    if company_name:
+        return f'("{company_name}" OR "{ticker_clean}.JK") (Indonesia OR stock OR shares OR earnings OR IDX)'
+    return f'"{ticker_clean}.JK" (Indonesia OR stock OR shares OR earnings OR IDX)'
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def get_global_company_news(ticker: str, ticker_info: dict | None = None, num: int = 2, days_back: int = 14) -> list[dict]:
+    """Ambil berita global (bahasa Inggris) yang spesifik membahas emiten terkait."""
+    if not RSS_AVAILABLE:
+        return []
+    ticker_clean = str(ticker).upper().replace(".JK", "").strip()
+    query_str = build_global_company_query(ticker_clean, ticker_info)
+    if not query_str:
+        return []
+    try:
+        news, _ = get_google_news_rss(query_str, num=num * 2, days_back=days_back, lang="en")
+        if not news:
+            return []
+        keywords = _build_ticker_keywords(ticker_clean, ticker_info)
+        filtered = []
+        for n in news:
+            title_low = (n.get("title") or "").lower()
+            if any(kw in title_low for kw in keywords):
+                n["source"] = f"Global: {ticker_clean}"
+                n["is_global"] = True
+                filtered.append(n)
+            if len(filtered) >= num:
+                break
+        return filtered
+    except Exception:
+        return []
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def _fetch_rss_news(feed_url, ticker, num=5, days_back=NEWS_FETCH_LOOKBACK_DAYS, ticker_info=None):
     if not RSS_AVAILABLE:
@@ -573,6 +619,9 @@ def get_headlines_for_ticker(ticker, include_global=True):
             results = [n["title"] for n in unique[:2]]
 
         if include_global:
+            global_comp = get_global_company_news(ticker_clean, ticker_info=_info, num=1)
+            for g in global_comp:
+                results.append(f"[Global {ticker_clean}] {g['title']}")
             catalyst = get_sector_catalyst(ticker_clean, _info)
             if catalyst:
                 global_news = get_global_sector_news(catalyst["label"], catalyst["query"], num=2)
